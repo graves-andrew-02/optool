@@ -871,7 +871,7 @@ subroutine scatmat( u, wth, m, lambda, idis, &
   else
      dr = (rmax-rmin)/dble(nsub)
      !*        call gausspt( ngauss, ngauss, (rmax-dr) , rmax ,r ,w )
-     call gauss_legendre( (rmax-dr), rmax, r, w, ngauss )
+     call gauleg2( (rmax-dr), rmax, r, w, ngauss )
      call sizedis( idis, par1, par2, par3, r, ngauss, nwithr, &
           iparts, ndis, rdis, nwrdis )
   endif
@@ -970,7 +970,7 @@ subroutine scatmat( u, wth, m, lambda, idis, &
                  stop 'too many integration angles'
               endif
               !*             call gausspt(nangle,nangle,-1.d0,1.D0,u,wth)
-              call gauss_legendre(-1.d0, 1.D0, u, wth, nangle)
+              call gauleg2(-1.d0, 1.D0, u, wth, nangle)
            else
               !************************************************************************
               !*  In case no expansion in GSF is desired : set u= dcos(th) for        *

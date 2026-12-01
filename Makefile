@@ -27,8 +27,19 @@ ifeq ($(debug),true)
   ifeq ($(ifort),true)
     DEBUGGING = -check all -traceback -check bounds -O0 -g -check -fpe1
   else	
-    DEBUGGING = -Wall -Wextra -fcheck=all -fbacktrace -O0 -ffpe-trap=invalid,zero,overflow -finit-real=snan -finit-integer=-9999999
+    DEBUGGING = -fbounds-check -fbacktrace -O0 -ffpe-trap=invalid,zero,overflow -fcheck=all
   endif
+endif
+
+# CFITSIO support
+ifeq ($(fits),true)
+  FLAG_FITS		= -DUSE_FITSIO
+  LIBS_FITS		= -lcfitsio -L/opt/homebrew/lib/ -L.
+endif
+# backward compatibility, some people might use fitsio instead of fits
+ifeq ($(fitsio),true)
+  FLAG_FITS		= -DUSE_FITSIO
+  LIBS_FITS		= -lcfitsio -L/opt/homebrew/lib/ -L.
 endif
 
 ifeq ($(oldio),true)
@@ -51,16 +62,19 @@ endif
 # Combine the flags
 # First some defaults for operating systems I know little about
 # including WINDOWS.
-FFLAGS  = $(FLAG_ALL) $(FLAG_OTHER) $(FLAG_IO) $(FLAG_MULTI) $(FLAG_COMP)
-LDFLAGS = $(FLAG_ALL) $(FLAG_OTHER) $(FLAG_IO) $(FLAG_MULTI) $(FLAG_COMP)
+FFLAGS  = $(FLAG_ALL) $(FLAG_OTHER) $(FLAG_FITS) $(FLAG_IO) $(FLAG_MULTI) $(FLAG_COMP)
+LDFLAGS = $(FLAG_ALL) $(FLAG_OTHER) $(FLAG_FITS) $(FLAG_IO) $(FLAG_MULTI) $(FLAG_COMP)
+LIBS    = $(LIBS_FITS)
 # Now the well-tested settings for Linux and Mac
 ifeq ($(shell uname),Linux)
-  FFLAGS  = $(FLAG_ALL) $(FLAG_LINUX) $(FLAG_IO) $(FLAG_MULTI) $(FLAG_COMP)
-  LDFLAGS = $(FLAG_ALL) $(FLAG_LINUX) $(FLAG_IO) $(FLAG_MULTI) $(FLAG_COMP)
+  FFLAGS  = $(FLAG_ALL) $(FLAG_LINUX) $(FLAG_FITS) $(FLAG_IO) $(FLAG_MULTI) $(FLAG_COMP)
+  LDFLAGS = $(FLAG_ALL) $(FLAG_LINUX) $(FLAG_FITS) $(FLAG_IO) $(FLAG_MULTI) $(FLAG_COMP)
+  LIBS    = $(LIBS_FITS)
 endif
 ifeq ($(shell uname),Darwin)
-  FFLAGS  = $(FLAG_ALL) $(FLAG_MAC) $(FLAG_IO) $(FLAG_MULTI) $(FLAG_COMP)
-  LDFLAGS = $(FLAG_ALL) $(FLAG_MAC) $(FLAG_IO) $(FLAG_MULTI) $(FLAG_COMP)
+  FFLAGS  = $(FLAG_ALL) $(FLAG_MAC) $(FLAG_FITS) $(FLAG_IO) $(FLAG_MULTI) $(FLAG_COMP)
+  LDFLAGS = $(FLAG_ALL) $(FLAG_MAC) $(FLAG_FITS) $(FLAG_IO) $(FLAG_MULTI) $(FLAG_COMP)
+  LIBS    = $(LIBS_FITS)
 endif
 
 # Object files to link
@@ -80,10 +94,53 @@ bindir	      = ${HOME}/bin
 
 # make actions 
 all:		$(PROGRAM)
+
+
+amin  ?= 0.005
+amax  ?= 5.0
+power ?= 3.5
+abins  ?= 55
+
+tmin  ?= 10
+tmax  ?= 1500
+tbins  ?= 15
+
+lmin  ?= 0.001
+lmax  ?= 5000
+lnum  ?= 100
+
+inputs:
+		@echo amin amax power bins lmin lmax lnum tmin tmax tbins
+
+std_dusts: 
+		@echo Running standard dust model.....
+		@echo Generating Olivine Tables
+		@./optool -c ol-c-mg95 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie
+		@echo Generating Iron Tables
+		@./optool -c iron 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie
+		@echo Generating Trovite Tables
+		@./optool -c tro 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie
+		@echo Generating Refractory Organics Tables
+		@./optool -c c-org 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie
+		@echo Generating Water Ice Tables
+		@./optool -c h2o 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie
+		@echo Generating Volatiles Tables
+		@./optool -c ch3oh-a 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie
+		@echo Generating Pyroxine Tables
+		@./optool -c pyr-mg70 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie 
+		@echo Tables generated, moving files into "Outputs folder"...
+		@python3 shift_outputs.py
+
+test:
+		@echo Running standard dusts in one go: MRN dist
+		./optool -c iron 2.53  -c pyr-mg70 1 -a 0.005 2.5 3.5 50 -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie 
+
+test2:
+		./optool -c iron 0.0269  -c pyr-mg70 0.0781 -c tro 0.00606 -c ol 0.2674 -c c-org 0.376 -c h2o 0.1268 -c ch3oh-a 0.06413  -a 0.005 2.5 3.5 50 -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie 
 install:	$(PROGRAM)
 		cp optool$(EXE_EXT) optool2tex optool-complete $(bindir)
 
-full:;		make multi=true
+full:;		make multi=true fits=true
 multi:;		make multi=true
 it:;		make clean
 		make multi=true
@@ -91,7 +148,7 @@ it:;		make clean
 it2:;		make clean
 		make full
 		make clean1
-cleanoutput:;   rm -rf dustkap*.dat dustkap*.inp optool_mix.lnk optool_sd.dat optool_lam.dat optool_tmp_output_dir_*
+cleanoutput:;   rm -rf dustkap*.dat dustkap*.fits dustkap*.inp optool_mix.lnk optool_sd.dat optool_lam.dat optool_tmp_output_dir_*
 cleanlatex:;	rm -rf *.tex *.aux *.log *.dvi *.blg *.bbl auto optool.pdf
 cleanpython:;	rm -rf optool.dSYM tmp.py __pycache__
 cclean:;	rm -f $(OBJS) $(PROGRAM)

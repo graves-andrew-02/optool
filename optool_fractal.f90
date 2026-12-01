@@ -483,7 +483,7 @@ elseif(iqsca .ge. 2) then
            ! range of integration 
            x1 =  -1.0_dp
            x2 =   1.0_dp
-           call gauss_legendre(x1,x2,x,w,jm)
+           call gauleg2(x1,x2,x,w,jm)
 
            !--------------------------------------------------------------------------------
            !
@@ -932,7 +932,7 @@ x  =  0.0_dp
 w  =  0.0_dp
 x1 = -1.0_dp
 x2 =  1.0_dp
-call gauss_legendre(x1,x2,x,w,jm)
+call gauleg2(x1,x2,x,w,jm)
 
 !
 ! Tabulate the (associated) Legendre functions at the quadrature points.

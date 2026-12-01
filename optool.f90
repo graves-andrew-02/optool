@@ -27,7 +27,7 @@ subroutine usage()
   write(stdo,'("")')
   write(stdo,'("===============================================================================")')
   write(stdo,'("optool - dust opacities from the command line")')
-  write(stdo,'("         Dominik, Min, Tazaki 2021, https://ascl.net/2104.010, version 2.0.2")')
+  write(stdo,'("         Dominik, Min, Tazaki 2021, https://ascl.net/2104.010, version 1.9.14")')
   write(stdo,'("")')
   write(stdo,'("-c                        List available materials")')
   write(stdo,'("-c KEY-or-FILE [Mfrac]    Add material with mass fraction. -c may be omitted")')
@@ -37,13 +37,14 @@ subroutine usage()
   write(stdo,'("-mmf [A0 [DF-or-FILL]]    Use MMF with monomer size A0 and fractal dim or fill")')
   write(stdo,'("-a AMIN [AMAX [SD [NA]]]  Grain size [micron] dist. SD=P (>PL) or M:S (>log-n)")')
   write(stdo,'("-l LMIN [LMAX [NLAM]]     Set up wavelength grid  (units for a and l: microns)")')
+  write(stdo,'("-temp TMIN TMAX NTEMP     Planck-averaging temperature range [K]")')
   write(stdo,'("-a FILE; -l FILE          Read size distribution or lambda grid from a file")')
   write(stdo,'("-d [NSUB]                 Write NA files for specific grain sizes")')
   write(stdo,'("-s [NANG]                 Add scattering matrix for NANG angles to output")')
   write(stdo,'("-chop [NDEG]              Remove NDEG degrees from the forward-scattering peak")')
   write(stdo,'("-o [DIRECTORY]            Output to DIRECTORY instead of current working dir")')
   write(stdo,'("-radmc [LABEL]            Output as RADMC-3D input file")')
-  write(stdo,'("-print [Var]              Output to STDOUT")')
+  write(stdo,'("-fits; -print [Var]       Output to FITS file, or to STDOUT")')
   write(stdo,'("-h [OPT]; -man            Show this msg or help on -OPT; Show the full manual")')
   write(stdo,'("-q; -v; -err              Quiet or more verbose on STDOUT//exit code 1 on fail")')
   write(stdo,'("-xlim XLIM                Switch to Mie for speed at x=XLIM")')
@@ -154,8 +155,11 @@ program optool
   logical         :: p_is_set        ! Porosity has been set
 
   real (kind=dp)  :: lmin,lmax,l1,l2 ! min and max wavelength
+  real (kind=dp)  :: tmin,tmax       ! Planck-averaging temperature limits [K]
+  integer         :: ntemp           ! Number of temperatures for Planck averages
 
   logical         :: write_scatter   ! Should the scattering matrix be written?
+  logical         :: write_fits      ! Should a fits file be written?
   logical         :: for_radmc       ! Should the scattering matrix use RADME-3D convention?
 
   integer         :: nm              ! nr of grain materials
@@ -165,11 +169,14 @@ program optool
   type(particle)  :: p
   integer         :: i,ndone         ! counter
   integer         :: im,ia           ! for material, radius
-  character*1000  :: tmp,value       ! for processing args
+  character*1000  :: tmp,value,sub   ! for processing args
   character*100   :: feature         ! for processing args
 
   ! String scanning functions, mostly used in argument checking
+  logical         :: string_starts_like_number
+  logical         :: string_is_number
   logical         :: string_is_n_numbers
+  integer         :: count_colons
 
   ! Functions to test command line arguments
   logical         :: arg_is_present  ! functions to test arguments
@@ -183,6 +190,7 @@ program optool
   logical         :: file_exists     ! return value
 
   ! Store and check for file names
+  character*500   :: fitsfile        ! file name for FITS output
   character*500   :: meanfile        ! file name for mean opacity output
   character*500   :: make_file_path  ! function
   character*50    :: radmclbl = ""   ! file label for RADMC-3D compatible
@@ -219,6 +227,9 @@ program optool
   lmin           = 0.05_dp    ! micrometer
   lmax           = 10000.0_dp ! micrometer
   nlam           = 300        ! size of wavelengths grid
+  tmin           = 10._dp     ! minimum Planck-averaging temperature [K]
+  tmax           = 1500._dp   ! maximum Planck-averaging temperature [K]
+  ntemp          = 20         ! number of temperatures (linear spacing)
 
   nang           = 180        ! Number of angular point, has to be even
   chopangle      = 0.d0       ! Angle in degree to chop forward peak
@@ -233,6 +244,7 @@ program optool
   method         = 'DHS'      ! method to compute the opacities
   fmax           = 0.8_dp     ! maximum volume fraction DHS
   
+  write_fits     = .false.    ! Default is to write ASCII output
   write_scatter  = .false.    ! Default is to not write scattering matrix
   for_radmc      = .false.    ! Default is to use optool conventions.
 
@@ -281,7 +293,7 @@ program optool
         call manual('all'); stop
 
      case('-version')
-        write(stdo,*) "OpTool version 2.0.2, December 2026, (c) C. Dominik, M. Min & R. Tazaki"
+        write(stdo,*) "OpTool version 1.9.14, September 2023, (c) C. Dominik, M. Min & R. Tazaki"
         stop
 
         ! ----------------------------------------------------------------------
@@ -523,7 +535,24 @@ program optool
               lmax = lmin; nlam = 1;
            endif
         endif
-     case('-lmin')
+     case('-temp','-temperature')
+         ! Planck-averaging temperature grid: TMIN TMAX NTEMP
+         if (.not. arg_is_1_number(i+1)) then
+            write(stde,*) "ERROR: -temp needs TMIN TMAX NTEMP"
+            call stoperror
+         endif
+         i=i+1; call getarg(i,value); read(value,*) tmin
+         if (.not. arg_is_1_number(i+1)) then
+            write(stde,*) "ERROR: -temp needs TMIN TMAX NTEMP"
+            call stoperror
+         endif
+         i=i+1; call getarg(i,value); read(value,*) tmax
+         if (.not. arg_is_1_number(i+1)) then
+            write(stde,*) "ERROR: -temp needs TMIN TMAX NTEMP"
+            call stoperror
+         endif
+         i=i+1; call getarg(i,value); read(value,*) ntemp
+case('-lmin')
         i = i+1; call getarg(i,value); call uread(value,lmin)
      case('-lmax')
         i = i+1; call getarg(i,value); call uread(value,lmax)
@@ -572,19 +601,20 @@ program optool
            write(stde,*) "         MMF matrix elements when the phase shift is too large. See UserGuide."
            mmfss = .true.
         endif
-        ! Set the defaults first, so that all three values are defined
-        ! no matter how many of them are given on the command line.
-        mmf_a0     = 0.1d0  ! monomer radius in micron
-        mmf_struct = 0.2d0  ! a filling factor of 20%
-        mmf_kf     = 0d0    ! zero means: compute the prefactor from Df
         if (arg_is_1_number(i+1)) then
            i=i+1; call getarg(i,value); call uread(value,mmf_a0)
            if (arg_is_1_number(i+1)) then
               i=i+1; call getarg(i,value); read(value,*) mmf_struct
               if (arg_is_1_number(i+1)) then
                  i=i+1; call getarg(i,value); read(value,*) mmf_kf
+              else
+                 mmf_kf = 0
               endif
+           else
+              mmf_struct = 0.2  ! default is a filling factor of 20%
            endif
+        else
+           mmf_a0 = 0.1d0
         endif
      case('-cde')
         method = 'CDE'
@@ -657,11 +687,7 @@ program optool
            endif
         endif
      case('-fits')
-        write(stde,*) 'ERROR: FITS output has been removed from optool.'
-        write(stde,*) '       Use the python module instead, for example:'
-        write(stde,*) '         p = optool.particle("optool ... -s")'
-        write(stde,*) '         p.write_fits("dustkappa.fits")'
-        call stoperror
+        write_fits = .true.
      case('-d')
         split = .true.
         if (arg_is_value(i+1)) then
@@ -743,6 +769,13 @@ program optool
         select case(trim(feature))
         case('multi')
 #ifdef USE_MULTI
+           write(stdo,'(A)') 'True'
+#else
+           write(stdo,'(A)') 'False'
+#endif
+           stop
+        case('fits')
+#ifdef USE_FITSIO
            write(stdo,'(A)') 'True'
 #else
            write(stdo,'(A)') 'False'
@@ -850,6 +883,12 @@ program optool
      endif
   endif
   
+  ! *** Planck-averaging temperature grid
+  if ((tmin.le.0d0) .or. (tmax.le.0d0) .or. (tmax.lt.tmin) .or. (ntemp.lt.1)) then
+     write(stde,*) 'ERROR: Invalid temperature range or number of temperatures',tmin,tmax,ntemp
+     call stoperror
+  endif
+
   ! *** Wavelength grid
   if ( (lmin.le.0d0) .or. (lmax.le.0d0) ) then
      write(stde,*) 'ERROR: Both lmin and lmax need to be positive numbers',lmin,lmax
@@ -908,12 +947,6 @@ program optool
      write(stde,*) 'ERROR: The number of angles in -s NANG must be even'
      call stoperror
   endif
-  if ((method .eq. 'DHS') .and. (fmax .gt. 0d0) .and. (nang .gt. 2880)) then
-     ! DMiLay has a hard limit of 1440 angles per hemisphere.  Beyond that
-     ! it fails, and every DHS step would silently be replaced by Mie.
-     write(stde,*) 'ERROR: DHS allows at most 2880 angles in -s NANG'
-     call stoperror
-  endif
 
   ! *** Other checks
   if (split .and. blendonly) then
@@ -926,10 +959,19 @@ program optool
   endif
 
   ! *** Output files
+#ifndef USE_FITSIO
+  if (write_fits) then
+     write(stde,*) 'ERROR: Support for writing FITS files needs to be compiled in.'
+     write(stde,*) '       If you want FITS output, make sure cfitsio library is installed."'
+     write(stde,*) '       Then recompile with: "make clean", and then "make fitsio=true"'
+     call stoperror
+  endif
+#endif
   if (trim(outdir) .ne. '') then
      call make_directory(outdir)
   endif
   meanfile       = make_file_path(outdir,"dustkapmean.dat")
+  fitsfile       = make_file_path(outdir,"dustkappa.fits")
   sdoutfile      = make_file_path(outdir,"optool_sd.dat")
   lamoutfile     = make_file_path(outdir,"optool_lam.dat")
   mixoutfile     = make_file_path(outdir,"optool_mix.lnk")
@@ -1042,21 +1084,6 @@ program optool
   endif
 
   ! ----------------------------------------------------------------------
-  ! For MMF: precompute the Gaunt-type coefficients a(nu,n,p), b(nu,n,p)
-  ! once, for the largest truncation order that can occur on this
-  ! wavelength grid (set by the monomer size parameter at the shortest
-  ! wavelength; same formula as nstop in meanscatt).  The coefficients
-  ! are pure geometry -- independent of wavelength, material, grain size,
-  ! and aggregate structure.  This must happen here, in serial code: with
-  ! -d, ComputePart itself runs inside an OpenMP loop.  The cache is
-  ! read-only afterwards, so the parallel regions below need no locking.
-  ! ----------------------------------------------------------------------
-  if (method .eq. 'MMF') then
-     dum = 2.0_dp*pi*mmf_a0/minval(lam(1:nlam))
-     call gaunt_cache_init(nint(dum + 4.0_dp*dum**(1.0_dp/3.0_dp) + 2.0_dp))
-  endif
-
-  ! ----------------------------------------------------------------------
   ! Loop for splitting the output into files by grain size
   ! ----------------------------------------------------------------------
   if (split) then
@@ -1072,11 +1099,11 @@ program optool
      !$OMP shared(amin,afact,afsub,nsub,apow,amean,asig)               &
      !$OMP shared(fmax,pcore,pmantle)                                  &
      !$OMP shared(lmin,lmax,ndone,na,mat_mfr,mat_rho,mat_nm,nlam,nang) &
-     !$OMP shared(outdir,write_scatter,for_radmc,radmclbl)             &
+     !$OMP shared(outdir,write_scatter,for_radmc,write_fits,radmclbl)  &
      !$OMP shared(quiet,mmf_a0,mmf_struct,mmf_kf,mmfss)                &
+     !$OMP shared(tmin,tmax,ntemp, mat_lnk)                                     &
      !$OMP shared(stdi,stdo,stde)                                      &
-     !$OMP private(ia,asplit,aminsplit,amaxsplit,label,p)              &
-     !$OMP schedule(dynamic,1)
+     !$OMP private(ia,asplit,aminsplit,amaxsplit,label,fitsfile,p)
      do ia=1,na
 
         ! Allocate the particle structure
@@ -1097,7 +1124,7 @@ program optool
         aminsplit = asplit*afsub**real(-nsub/2)
         amaxsplit = asplit*afsub**real(+nsub/2)
         call ComputePart(p,ia,aminsplit,amaxsplit,apow,amean,asig,nsub,fmax,mmf_a0,mmf_struct,mmf_kf, &
-             pcore,pmantle,mat_mfr,mat_nm,.false.)
+             pcore,pmantle,mat_mfr,mat_nm,.false.,tmin,tmax,ntemp, mat_lnk)
 
         ! Outout is done serially, to avoid file handle conflicts
         !$OMP critical
@@ -1115,10 +1142,19 @@ program optool
                    ia,asplit,p%scat_ok_lmin
            endif
         endif
-        if (radmclbl .ne. ' ') label = trim(radmclbl) // "_" // label
-        call write_ascii_file(p,aminsplit,amaxsplit,apow,amean,asig,nsub,lmin,lmax, &
-             fmax,mmf_a0,mmf_struct,pcore,pmantle,mat_mfr,mat_nm, &
-             label,write_scatter,for_radmc,.false.)
+        if (write_fits) then
+#ifdef USE_FITSIO
+           write(fitsfile,'(A,"_",A,".fits")') "dustkappa",trim(label)
+           fitsfile = make_file_path(outdir,fitsfile)
+           call write_fits_file(p,aminsplit,amaxsplit,apow,amean,asig,nsub, &
+                fmax,pcore,pmantle,mat_nm,mat_mfr,mat_rho,fitsfile)
+#endif
+        else
+           if (radmclbl .ne. ' ') label = trim(radmclbl) // "_" // label
+           call write_ascii_file(p,aminsplit,amaxsplit,apow,amean,asig,nsub,lmin,lmax, &
+                fmax,mmf_a0,mmf_struct,pcore,pmantle,mat_mfr,mat_nm, &
+                label,write_scatter,for_radmc,.false.)
+        endif
         !$OMP end critical
         do i=1,nlam
            deallocate(p%F(i)%F11,p%F(i)%F12,p%F(i)%F22,p%F(i)%F33,p%F(i)%F34,p%F(i)%F44)
@@ -1141,7 +1177,7 @@ program optool
      ! Call the main routine to compute the opacities and scattering matrix
      ! ----------------------------------------------------------------------
      call ComputePart(p,0,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_struct,mmf_kf, &
-          pcore,pmantle,mat_mfr,nm,.true.)
+          pcore,pmantle,mat_mfr,nm,.true.,tmin,tmax,ntemp, mat_lnk)
      
      ! ----------------------------------------------------------------------
      ! Write the output
@@ -1153,12 +1189,20 @@ program optool
            write(stde,'("WARNING: opacities OK, but some F_nn,g_asym are set to zero. lam<=",F10.3)') p%scat_ok_lmin
         endif
      endif
-     if (justnum .ne. ' ') then
-        call write_to_stdout(p,justnum,justnum_angle)
+     if (write_fits) then
+#ifdef USE_FITSIO
+        call write_fits_file(p,amin,amax,apow,amean,asig,na, &
+             fmax,pcore,pmantle,mat_nm,mat_mfr,mat_rho,fitsfile)
+#endif
+        continue
      else
-        call write_ascii_file(p,amin,amax,apow,amean,asig,na,lmin,lmax, &
-             fmax,mmf_a0,mmf_struct,pcore,pmantle,mat_mfr,mat_nm, &
-             radmclbl,write_scatter,for_radmc,.true.)
+        if (justnum .ne. ' ') then
+           call write_to_stdout(p,justnum,justnum_angle)
+        else
+           call write_ascii_file(p,amin,amax,apow,amean,asig,na,lmin,lmax, &
+                fmax,mmf_a0,mmf_struct,pcore,pmantle,mat_mfr,mat_nm, &
+                radmclbl,write_scatter,for_radmc,.true.)
+        endif
      endif
 
      ! Deallocate the particle structure
@@ -1174,7 +1218,7 @@ end program optool
 ! **** ComputePart, the central routine avaraging properties over sizes
 
 subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_struct,mmf_kf, &
-     p_c,p_m,mfrac0,nm,progress)
+     p_c,p_m,mfrac0,nm,progress, T_min, T_max, nt, mat_lnk_in)
   ! ----------------------------------------------------------------------
   ! Main routine to compute absorption cross sections and the scattering matrix.
   !
@@ -1197,6 +1241,10 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
   !   p          A "particle" structure to return all the information in.
   !              See the module Defs for the definition.
   ! ----------------------------------------------------------------------
+
+
+  ! Now I, shall ignore all the grain distribution stuff, and just force it t produce a set of 
+     
   use Defs
   use IOunits
   use omp_lib
@@ -1213,6 +1261,14 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
   real (kind=dp),allocatable     :: mfrac(:)         ! mass fractions, modified
   real (kind=dp)                 :: vfrac_mantle     ! volume fraction of mantle
   real (kind=dp)                 :: mfrac_mantle     ! mass   fraction of mantle
+  character(len = 500), intent(in) :: mat_lnk_in(21)
+
+  integer                        :: nt, n
+  real(kind=dp)                  :: T_min, T_max  ! T min and max are put into the starting conditions, 
+  real(kind=dp),allocatable      :: T(:)
+
+  real(kind=dp),allocatable      :: planck_cs(:,:), planck_ca(:,:), planck_ce(:,:) ! planck weighted cross-sections 
+  real(kind=dp),allocatable      :: big_B(:) 
 
   TYPE (PARTICLE)                :: p
 
@@ -1225,47 +1281,61 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
   integer                        :: ns,is            ! Number of grains sizes
   integer                        :: ilam,il,ndone    ! Counter for wavelengths
   integer                        :: err,spheres,toolarge ! Error control for Mie routines
+  integer                        :: planck_unit,ios
+  character(len=500)             :: planckfile,make_file_path
 
-  real (kind=dp)                 :: cext, csca, cabs, dcabs, dcsca
-  real (kind=dp)                 :: qext, qsca, qabs, gqsc
-  real (kind=dp)                 :: qabsdqext_min = 1d-4 ! qabs no smaller than this fraction
+  real(kind=dp)                 :: cext, csca, cabs, dcabs, dcsca
+  real(kind=dp)                 :: qext, qsca, qabs, gqsc
+  real(kind=dp)                 :: qabsdqext_min = 1d-4 ! qabs no smaller than this fraction
 
-  real (kind=dp), allocatable    :: f11(:),    f12(:),    f22(:),    f33(:),    f34(:),    f44(:)
-  real (kind=dp), allocatable    :: Mief11(:), Mief12(:), Mief22(:), Mief33(:), Mief34(:), Mief44(:)
+  real(kind=dp), allocatable    :: f11(:),    f12(:),    f22(:),    f33(:),    f34(:),    f44(:)
+  real(kind=dp), allocatable    :: Mief11(:), Mief12(:), Mief22(:), Mief33(:), Mief34(:), Mief44(:)
+  real(kind=dp), allocatable    :: cext_s(:,:), csca_s(:,:), cabs_s(:,:), g_s(:,:), f11_s(:) ! collection of grain size and wavelength dependent values for rosseland.
 
-  real (kind=dp), allocatable    :: mu(:)
-  real (kind=dp), allocatable    :: M1(:,:), M2(:,:), S21(:,:), D21(:,:)
-  real (kind=dp), allocatable    :: r(:),nr(:)       ! Grain radii and size distribution
-  real (kind=dp), allocatable    :: f(:),wf(:)       ! Needed for Gauss-Legendre integration
+  real(kind=dp), allocatable    :: mu(:)
+  real(kind=dp), allocatable    :: M1(:,:), M2(:,:), S21(:,:), D21(:,:)
+  real(kind=dp), allocatable    :: r(:),nr(:)       ! Grain radii and size distribution
+  real(kind=dp), allocatable    :: f(:),wf(:)       ! Needed for Gauss-Legendre integration
 
-  real (kind=dp)                 :: rmie, lmie
-  real (kind=dp)                 :: e1mie, e2mie
-  real (kind=dp)                 :: csmie, cemie, camie
-  real (kind=dp)                 :: theta
+  real(kind=dp)                 :: rmie, lmie
+  real(kind=dp)                 :: e1mie, e2mie
+  real(kind=dp)                 :: csmie, cemie, camie
+  real(kind=dp)                 :: theta
 
-  real (kind=dp)                 :: aminlog,amaxlog,pow,expo
-  real (kind=dp)                 :: rad,r1,rcore
-  real (kind=dp)                 :: tot,tot2,mtot,vtot
-  real (kind=dp)                 :: mass,vol,V
-  real (kind=dp)                 :: rho_av,rho_core,rho_mantle
-  real (kind=dp)                 :: wvno,wvno1
+  real(kind=dp)                 :: aminlog,amaxlog,pow,expo
+  real(kind=dp)                 :: rad,r1,rcore
+  real(kind=dp)                 :: tot,tot2,mtot,vtot
+  real(kind=dp)                 :: mass,vol,V
+  real(kind=dp)                 :: rho_av,rho_core,rho_mantle
+  real(kind=dp)                 :: wvno,wvno1
 
   ! Effective refractive index
-  real (kind=dp)                 :: e1mg,       e2mg
-  real (kind=dp), allocatable    :: e1(:,:),    e2(:,:)
-  real (kind=dp), allocatable    :: e1blend(:), e2blend(:)
-  real (kind=dp), allocatable    :: e1mantle(:),e2mantle(:)
-  real (kind=dp), allocatable    :: vfrac(:),vfm(:)
-  complex (kind=dp), allocatable :: e_in(:)
-  complex (kind=dp)              :: m,mconj,m_in,e_out
+  real(kind=dp)                 :: e1mg,       e2mg
+  real(kind=dp), allocatable    :: e1(:,:),    e2(:,:)
+  real(kind=dp), allocatable    :: e1blend(:), e2blend(:)
+  real(kind=dp), allocatable    :: e1mantle(:),e2mantle(:)
+  real(kind=dp), allocatable    :: vfrac(:),vfm(:)
+  complex(kind=dp), allocatable :: e_in(:)
+  complex(kind=dp)              :: m,mconj,m_in,e_out
 
   ! MMF variables
-  real (kind=dp)                 :: mmf_a0,mmf_struct,mmf_kf
+  real(kind=dp)                 :: mmf_a0,mmf_struct,mmf_kf
   integer                        :: iqsca,iqcor,iqgeo,nang2,Smat_nbad
-  real (kind=dp)                 :: m_mono,m_agg,V_agg,nmono,Dfrac,kfrac
-  real (kind=dp)                 :: cext_mmf,csca_mmf,cabs_mmf,mmf_Gsca,factor
-  real (kind=dp)                 :: deltaphi
-  real (kind=dp), allocatable    :: Smat_mmf(:,:)
+  real(kind=dp)                 :: m_mono,m_agg,V_agg,nmono,Dfrac,kfrac
+  real(kind=dp)                 :: cext_mmf,csca_mmf,cabs_mmf,mmf_Gsca,factor
+  real(kind=dp)                 :: deltaphi,atot(4)
+  real(kind=dp), allocatable    :: Smat_mmf(:,:)
+
+
+  real(kind=dp)              :: sum      ! the actual integral we care about
+  real(kind=dp)              :: dl       !wavelength spacing
+  real(kind=dp)              :: sum_B    ! integral over B_lambda
+
+  real(kind=dp)              :: c,h,k    ! fundamental constants
+
+  real(kind=dp), allocatable :: x(:)        ! exponent for planck function
+  real(kind=dp), allocatable :: B(:)
+  real(kind=dp), allocatable :: ratio(:)
 
   integer ichop
   
@@ -1286,6 +1356,19 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
 
   allocate(e1(nm,nlam),e2(nm,nlam))
   allocate(e1blend(nlam),e2blend(nlam))
+
+  allocate(csca_s(ns, nlam))
+  allocate(cabs_s(ns, nlam))
+  allocate(cext_s(ns, nlam))
+  allocate(g_s(ns, nlam))
+  allocate(f11_s(nang))
+  nt = 56
+  allocate(T(nt))
+  allocate(big_B(nt))
+  allocate(planck_ca(ns, nt))
+  allocate(planck_cs(ns, nt))
+  allocate(planck_ce(ns, nt))
+
 
   ! Set the number of f values between 0 and fmax, for DHS
   if (fmax .eq. 0e0) then
@@ -1338,9 +1421,6 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
      ! Size distribution
      do is=1,ns
         r(is)=10d0**(aminlog + (amaxlog-aminlog)*real(is-1)/real(ns-1))
-        ! Avoid rounding errors at the end points
-        if (is.eq.1)  r(is) = amin
-        if (is.eq.ns) r(is) = amax
         if ((sdkind.eq.'norm') .or. (sdkind.eq.'lgnm')) then
            ! log-normal or normal size distribution
            if (asig .lt. 0.d0) then      ! Normal distribution
@@ -1357,6 +1437,8 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
            ! powerlaw size distribution
            nr(is) = r(is)**(pow+1d0)
         endif
+        ! With -d, each computation is only a piece of the size grid
+        if (r(is).lt.amin .or. r(is).gt.amax) nr(is) = 0.0_dp
         tot=tot+nr(is)*r(is)**3 ! for volume normalization
      enddo
      ! normalize the grain numbers so that the total volume is 1 (atually, 4pi/3)
@@ -1544,7 +1626,7 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
   ! ----------------------------------------------------------------------
   if (nf.gt.1 .and. fmax.gt.0.01e0) then
      ! Get the weights for Gauss-Legendre integration
-     call gauss_legendre(0.01d0,fmax,f(1:nf),wf(1:nf),nf)
+     call gauleg2(0.01d0,fmax,f(1:nf),wf(1:nf),nf)
   else if (fmax.eq.0e0) then
      ! Just a compact sphere, weight is 1
      f(1:nf)  = 0d0
@@ -1591,7 +1673,10 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
   !$OMP private(m_mono,m_agg,V_agg,nmono,Dfrac,kfrac)                     &
   !$OMP private(cext_mmf,csca_mmf,cabs_mmf,mmf_Gsca,factor)               &
   !$OMP private(Smat_mmf,deltaphi,Smat_nbad)                              &
-  !$OMP schedule(dynamic,1)
+  !$OMP private(f11_s)                                                    &
+  !$OMP shared(csca_s, cext_s, cabs_s, g_s)                               &
+  !$OMP shared(big_B)                                                     &
+  !$OMP shared(mat_lnk_in)
   
   do ilam = 1,nlam
 
@@ -1600,7 +1685,7 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
      ! Initialize the scattering matrix elements and summing variables
      ! ----------------------------------------------------------------------
      do j=1,nang
-        f11(j) = 0d0; f12(j) = 0d0; f22(j) = 0d0
+        f11(j) = 0d0; f12(j) = 0d0; f22(j) = 0d0; f11_s(j) = 0d0
         f33(j) = 0d0; f34(j) = 0d0; f44(j) = 0d0
      enddo
      csca = 0d0; cabs = 0d0; cext = 0d0
@@ -1611,6 +1696,13 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
      ! Start the main loop over all particle sizes
      ! ----------------------------------------------------------------------
      do is=1,ns
+        !initialise this for the case of DHS as there is a sum involved, useless otherwise x
+        csca_s(is, ilam) = 0.0d0; cext_s(is, ilam) = 0.0d0; cabs_s(is, ilam) = 0.0d0 
+        g_s(is, ilam) = 0.0d0
+        do j = 1, nang
+         f11_s(j) = 0d0
+        end do
+
         r1       = r(is)
         err      = 0
         spheres  = 0
@@ -1689,29 +1781,27 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
                        call MeerhoffMie(rmie,rmie/5000d0,e1mie,e2mie,csmie,cemie, &
                             Mief11,Mief12,Mief33,Mief34,nang)
                     endif
-                    Mief34 = - Mief34 ! Flip sign to make sure we follow BH convention
                  endif
                  Mief22 = Mief11; Mief44 = Mief33
               else
                  cemie = qext * pi * rad**2
                  csmie = qsca * pi * rad**2
-
-                 factor= 4d0*pi/csmie/wvno**2 ! <-- changed from 2d0 to 4d0
+                 factor= 2d0*pi/csmie/wvno**2
                  do j=1,nang/2
-                    Mief11(j)        = 0.5*(M2(j,1) + M1(j,1)) * factor 
-                    Mief12(j)        = 0.5*(M2(j,1) - M1(j,1)) * factor
-                    Mief22(j)        = 0.5*(M2(j,1) + M1(j,1)) * factor
-                    Mief33(j)        = S21(j,1)                * factor
-                    Mief34(j)        = D21(j,1)                * factor
-                    Mief44(j)        = S21(j,1)                * factor
+                    Mief11(j)        = (M2(j,1) + M1(j,1)) * factor
+                    Mief12(j)        = (M2(j,1) - M1(j,1)) * factor
+                    Mief22(j)        = (M2(j,1) + M1(j,1)) * factor
+                    Mief33(j)        = (S21(j,1))          * factor
+                    Mief34(j)        = (-D21(j,1))         * factor
+                    Mief44(j)        = (S21(j,1))          * factor
                     ! Here we use the assumption that the grid is regular.  An adapted
                     ! grid is not possible if it is not symmetric around pi/2.
-                    Mief11(nang-j+1) = 0.5*(M2(j,2) + M1(j,2)) * factor
-                    Mief12(nang-j+1) = 0.5*(M2(j,2) - M1(j,2)) * factor
-                    Mief22(nang-j+1) = 0.5*(M2(j,2) + M1(j,2)) * factor
-                    Mief33(nang-j+1) = S21(j,2)                * factor
-                    Mief34(nang-j+1) = D21(j,2)                * factor
-                    Mief44(nang-j+1) = S21(j,2)                * factor
+                    Mief11(nang-j+1) = (M2(j,2) + M1(j,2)) * factor
+                    Mief12(nang-j+1) = (M2(j,2) - M1(j,2)) * factor
+                    Mief22(nang-j+1) = (M2(j,2) + M1(j,2)) * factor
+                    Mief33(nang-j+1) = (S21(j,2))          * factor
+                    Mief34(nang-j+1) = (-D21(j,2))         * factor
+                    Mief44(nang-j+1) = (S21(j,2))          * factor
                  enddo
               endif    ! (err.eq.1 .or. spheres.eq.1 .or. toolarge.eq.1)
               
@@ -1725,19 +1815,9 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
                  tot  = tot +  Mief11(j)*sin(pi*(real(j)-0.5d0)/real(nang))
                  tot2 = tot2 + sin(pi*(real(j)-0.5d0)/real(nang))
               enddo
-              ! The light we add or remove here is forward scattered. In
-              ! the forward direction, F11=F22=F33=F44 and F12=F34=0, so the
-              ! same correction goes into all four diagonal elements.
-              tot = (tot2-tot)/sin(pi*(0.5d0)/real(nang))
-              if (Mief11(1)+tot .gt. 0d0) then
-                 Mief11(1) = Mief11(1) + tot
-                 Mief22(1) = Mief22(1) + tot
-                 Mief33(1) = Mief33(1) + tot
-                 Mief44(1) = Mief44(1) + tot
-              else
-                 Mief11(1) = 0d0; Mief22(1) = 0d0
-                 Mief33(1) = 0d0; Mief44(1) = 0d0
-              endif
+              Mief11(1) = Mief11(1) + (tot2-tot)/sin(pi*(0.5d0)/real(nang))
+              if (Mief11(1) .lt. 0d0) Mief11(1) = 0d0
+
               
               ! Add this contribution with the proper weights
               do j=1,nang
@@ -1747,7 +1827,11 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
                  f33(j) = f33(j) + wf(if)*nr(is)*Mief33(j)*csmie
                  f34(j) = f34(j) + wf(if)*nr(is)*Mief34(j)*csmie
                  f44(j) = f44(j) + wf(if)*nr(is)*Mief44(j)*csmie
+                 f11_s(j)= f11_s(j) + wf(if)*Mief11(j)*csmie
+
               enddo
+
+
               camie = cemie-csmie
               if (camie .lt. cemie*qabsdqext_min) then
                  ! Catches the case when there is no absorption
@@ -1757,12 +1841,26 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
                  camie = cemie*1d-4
                  cemie = camie+csmie
               endif
+
+
+
+              !store wavelength and radius dependent cross sections
+              cext_s(is, ilam) = cext_s(is, ilam) + cemie*wf(if)
+              csca_s(is, ilam) = csca_s(is, ilam) + csmie*wf(if)
+              cabs_s(is, ilam) = cabs_s(is, ilam) + camie*wf(if)
+
               cext = cext + wf(if)*nr(is)*cemie
               csca = csca + wf(if)*nr(is)*csmie
               cabs = cabs + wf(if)*nr(is)*camie
               mass = mass + wf(if)*nr(is)*rho_av*4d0*pi*r1**3/3d0
               vol  = vol  + wf(if)*nr(is)*4d0*pi*r1**3/3d0
            enddo    ! end loop "nf" over form factors
+           tot = 0.0d0
+           do i=1,nang
+             g_s(is,ilam) = g_s(is, ilam) + f11_s(i)  *  cos(pi*(real(i)-0.5d0)/dble(nang))*sin(pi*(real(i)-0.5d0)/dble(nang))
+             tot = tot + f11_s(i)*sin(pi*(real(i)-0.5d0)/dble(nang))
+           enddo
+           g_s(is,ilam) = g_s(is,ilam) / tot
 
         else if (method .eq. 'MMF') then
 
@@ -1828,6 +1926,11 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
            cabs = cabs + nr(is) * cabs_mmf
            mass = mass + nr(is) * m_agg
            vol  = vol  + nr(is) * V_agg
+
+           !store wavelength and radius dependent cross sections
+            cext_s(is, ilam) = cext_mmf
+            csca_s(is, ilam) = csca_mmf
+            cabs_s(is, ilam) = cabs_mmf
         
         else if (method .eq. 'CDE') then
 
@@ -1846,17 +1949,20 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
               dcsca = wvno**4*V**2*(abs(m**2-1d0))**2/(3d0*pi*aimag(m**2)) *   &
                    aimag(m**2/(m**2-1d0)*log(m**2))
            endif
-           cabs  = cabs + nr(is) *  dcabs
-           csca  = csca + nr(is) *        dcsca
+           cabs  = cabs + nr(is) *  dcabs       
+           csca  = csca + nr(is) *        dcsca 
            cext  = cext + nr(is) * (dcabs+dcsca)
+
+           cabs_s(is, ilam) =  dcabs       
+           csca_s(is, ilam) =        dcsca 
+           cext_s(is, ilam) = (dcabs+dcsca)
            if ((is .eq. ns)) then
               ! Final size, cscat is complete at this point
               ! Compute the scattering matrix deep in the Rayleigh limit
               lmie  = lam(ilam); rmie  = lmie/1d3
-              e1mie = e1blend(ilam); e2mie = e2blend(ilam)
+              e1mie = e1blend(nlam); e2mie = e2blend(nlam)
               call MeerhoffMie(rmie,lmie,e1mie,e2mie,csmie,cemie, &
                    Mief11,Mief12,Mief33,Mief34,nang)
-              Mief34 = - Mief34 ! Flip sign to make sure we follow BH convention
               Mief22 = Mief11; Mief44 = Mief33
               do j=1,nang
                  f11(j) = Mief11(j) * csca; f12(j) = Mief12(j) * csca
@@ -1893,6 +1999,10 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
      p%F(ilam)%F33(1:nang) = f33(1:nang)/csca
      p%F(ilam)%F34(1:nang) = f34(1:nang)/csca
      p%F(ilam)%F44(1:nang) = f44(1:nang)/csca
+
+     !p%Kext(ilam) = 1d4 * cext
+     !p%Kabs(ilam) = 1d4 * cabs
+     !p%Ksca(ilam) = 1d4 * csca
      
      ! ----------------------------------------------------------------------
      ! Chop off forward-scattering peak, adjust the scattering cross section
@@ -1929,6 +2039,10 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
         ! Scale kappa_scat, and change kappa_ext accordingly
         p%Ksca(ilam) = p%Ksca(ilam) * tot/tot2
         p%Kext(ilam) = p%Ksca(ilam) + p%Kabs(ilam)
+
+        !p%Kext(ilam) = 1d4 * cext
+        !p%Kabs(ilam) = 1d4 * cabs
+        !p%Ksca(ilam) = 1d4 * csca
         
      endif   ! chopangle .gt. 0
 
@@ -1973,6 +2087,121 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
      endif
   enddo
 
+
+
+  allocate(x(nlam))
+  allocate(B(nlam))
+  allocate(ratio(nlam))
+  !============================================
+  !  Get the planck function as a function of wavelength
+
+  c = 2.99792458e8       ! ms/s
+  h = 6.62607015e-34     ! J s
+
+  k = 1.380649e-23       ! J/K
+
+  T = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 125, 150, 175, 200, 225, 250, 275, 300, 325, 350, 375, 400, 425, 450, 475, 500, 550, 600, 650, 700, 750, 800, 850, 900, 950, 1000, 1050, 1100, 1150, 1200, 1250, 1300, 1350, 1400, 1450, 1500, 1600, 1700, 1800, 1900, 2000, 2100, 2200, 2300, 2400, 2500]
+
+  do i = 1, nt
+    !T(i) = T_min + (i-1)*(T_max - T_min)/(nt-1) ! Linear temp spacing
+    !T(i) = (T_min * ((T_max / T_min) ** (real(i-1)/real(nt-1)))) ! log uniform spacing
+
+    do is = 1, ns
+      x = (h * c) / (lam*1e-6 * k * T(i))
+
+      ! For very large x, the derivative is effectively zero.
+      ratio = exp(-x) / (1.0 - exp(-x))
+      B = (ratio / ((lam)**5))
+
+      !Actual integration (rectangle currently, but could be changed easy)
+      sum   = 0.0_dp !set to zero to be safe
+      sum_B = 0.0_dp
+      planck_cs(is, i) = 0.0d0
+      planck_ca(is, i) = 0.0d0
+      planck_ce(is, i) = 0.0d0
+
+
+      do j = 1, nlam-1
+        dl = lam(j+1) - lam(j)
+        !planck_cs(is, i) = planck_cs(is, i) + csca_s(is,j)*B(j) * dl
+        !planck_ca(is, i) = planck_ca(is, i) + cabs_s(is,j)*B(j) * dl
+        !planck_ce(is, i) = planck_ce(is, i) + cext_s(is,j)*B(j) * dl
+
+        planck_cs(is, i) = planck_cs(is, i) + 0.5 * (csca_s(is,j)* B(j) + csca_s(is,j+1)*B(j+1)) * dl
+        planck_ca(is, i) = planck_ca(is, i) + 0.5 * (cabs_s(is,j)* B(j) + cabs_s(is,j+1)*B(j+1)) * dl
+        planck_ce(is, i) = planck_ce(is, i) + 0.5 * (cext_s(is,j)*(1 - (csca_s(is,j)/cext_s(is,j))*g_s(is,j))* B(j) + cext_s(is,j+1)*(1 - (csca_s(is,j+1)/cext_s(is,j+1))*g_s(is, j+1))*B(j+1)) * dl
+        sum_B = sum_B + 0.5*(B(j) + B(j+1))*dl
+      end do
+
+      big_B(i) = sum_B
+      
+      planck_cs(is, i) = planck_cs(is, i) / sum_B
+      planck_ca(is, i) = planck_ca(is, i) / sum_B
+      planck_ce(is, i) = planck_ce(is, i) / sum_B
+    end do
+  end do
+
+  ! Write one row per grain size and temperature. Cross sections are in um^2.
+  ! In split mode each OpenMP worker writes a separate file to avoid races.
+  if (isplit.gt.0) then
+     write(planckfile,'("planck_cross_sections_",A,"_",I3.3,".dat")') trim(mat_lnk_in(1)), isplit
+  else
+     planckfile = 'planck_cross_sections_'//trim(mat_lnk_in(1))//'.dat'
+  endif
+  planckfile = make_file_path(outdir,trim(planckfile))
+  planck_unit = 1000 + max(0,isplit)
+  open(unit=planck_unit,file=trim(planckfile),status='replace',action='write',iostat=ios)
+  if (ios.ne.0) then
+     write(stde,*) 'ERROR: cannot open Planck cross-section output: ',trim(planckfile)
+     call stoperror
+  endif
+  write(planck_unit,'(a)') '# Planck-mean single-grain cross sections  C_{Planck}(rad) = \int{B(T,lam) C(lam, rad)}dlam / \int(B(T,lam) dlam)'
+  write(planck_unit,'(a)') '# Columns: radius_cm temperature_K Cabs_cm2/B(T)'
+  do i=1,nt
+     do is=1,ns
+        write(planck_unit,'(1p,5e16.8)') (1e-4)*r(is), log10(T(i)), (1e-8)*planck_ce(is,i) !CHANGE BACK TO CA
+     enddo
+     write(planck_unit,*)
+  enddo
+  close(planck_unit)
+
+
+  !Here I just printout of all the cross section for different particle sizes at all wavelengths
+  !this is very lazy and uses the same filename variable as before
+
+    ! Write one row per grain size and temperature. Cross sections are in um^2.
+  ! In split mode each OpenMP worker writes a separate file to avoid races.
+  if (isplit.gt.0) then
+     write(planckfile,'("general_cross_sections_",A,"_",I3.3,".dat")') trim(mat_lnk_in(1)), isplit
+  else
+     planckfile = 'general_cross_sections_'//trim(mat_lnk_in(1))//'.dat'
+  endif
+  planckfile = make_file_path(outdir,trim(planckfile))
+  planck_unit = 1000 + max(0,isplit)
+  open(unit=planck_unit,file=trim(planckfile),status='replace',action='write',iostat=ios)
+  if (ios.ne.0) then
+     write(stde,*) 'ERROR: cannot open Planck cross-section output: ',trim(planckfile)
+     call stoperror
+  endif
+  write(planck_unit,'(a)') '# single-grain size wavelength dep cross sections'
+  write(planck_unit,'(a)') '# Columns: radius_cm wavelength_um Cext_cm2 (with forward scattering term)'
+  do is=1,ns
+     do i=1,nlam, 1
+        write(planck_unit,'(1p,5e16.8)') (1e-4)*r(is), lam(i),(1e-8)*cext_s(is,i)*(1 - (csca_s(is,i)/cext_s(is,i))*g_s(is, i))
+     enddo
+     write(planck_unit,*)
+  enddo
+  close(planck_unit)
+
+
+  deallocate(x, B, ratio)
+
+  deallocate(T)
+  deallocate(csca_s)
+  deallocate(cabs_s)
+  deallocate(cext_s)
+  deallocate(g_s)
+  deallocate(f11_s)
   deallocate(e1,e2)
   deallocate(e1mantle,e2mantle)
 
@@ -1986,9 +2215,11 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
 
   deallocate(r,nr)
   deallocate(f,wf)
+  deallocate(big_B)
 
   return
 end subroutine ComputePart
+
 
 !!! **** Effective medium routines
 
@@ -2058,51 +2289,39 @@ subroutine Blender_MG(e1in,e2in,e1in_m,e2in_m,vf_m,e1out,e2out)
   e1out = dreal(sqme); e2out = dimag(sqme)
 end subroutine Blender_MG
 
-subroutine gauss_legendre(x1,x2,x,w,n)
-  ! Nodes x and weights w for n-point Gauss-Legendre quadrature on the
-  ! interval [x1,x2].  The nodes are the zeros t of the Legendre
-  ! polynomial P_n, found with Newton's method starting from the
-  ! approximation cos(pi*(i-1/4)/(n+1/2)) (Abramowitz & Stegun 22.16.6).
-  ! The weights are 2/((1-t^2) P_n'(t)^2) (Abramowitz & Stegun 25.4.29).
+subroutine gauleg2(x1,x2,x,w,n)
+  ! Gauss Legendre integration.  From Numerical Recipes
   use Defs
-  implicit none
-  integer            :: n,i,iter
-  integer, parameter :: maxiter = 100
-  real (kind=dp)     :: x1,x2,x(n),w(n)
-  real (kind=dp)     :: t,dt,pn,dpn,mid,half
-  mid  = 0.5d0*(x2+x1)
-  half = 0.5d0*(x2-x1)
-  ! The nodes are symmetric around zero, so compute only half of them
-  do i=1,(n+1)/2
-     t = cos(pi*(i-0.25d0)/(n+0.5d0))
-     do iter=1,maxiter
-        call legendre(t,pn,dpn)
-        dt = pn/dpn
-        t  = t-dt
-        if (abs(dt) .le. 4d0*epsilon(t)) exit
+  integer n
+  real (kind=dp) x1,x2,x(n),w(n)
+  real (kind=dp) EPS
+  parameter (EPS=3.d-14)
+  integer i,j,m
+  real (kind=dp) p1,p2,p3,pp,xl,xm,z,z1
+  m  = (n+1)/2
+  xm = 0.5d0*(x2+x1)
+  xl = 0.5d0*(x2-x1)
+  do i=1,m
+     z = cos(pi*(i-.25d0)/(n+.5d0))
+1    continue
+     p1 = 1.d0
+     p2 = 0.d0
+     do  j=1,n
+        p3 = p2
+        p2 = p1
+        p1 = ((2.d0*j-1.d0)*z*p2-(j-1.d0)*p3)/j
      enddo
-     call legendre(t,pn,dpn)
-     x(i)     = mid-half*t
-     x(n+1-i) = mid+half*t
-     w(i)     = 2d0*half/((1d0-t*t)*dpn*dpn)
+     pp = n*(z*p1-p2)/(z*z-1.d0)
+     z1 = z
+     z = z1-p1/pp
+     if (abs(z-z1).gt.EPS) goto 1
+     x(i)     = xm-xl*z
+     x(n+1-i) = xm+xl*z
+     w(i)     = 2.d0*xl/((1.d0-z*z)*pp*pp)
      w(n+1-i) = w(i)
   enddo
-contains
-  subroutine legendre(t,pn,dpn)
-    ! P_n(t) from the recurrence k P_k = (2k-1) t P_{k-1} - (k-1) P_{k-2},
-    ! and the derivative P_n'(t) = n (t P_n - P_{n-1}) / (t^2-1)
-    real (kind=dp) :: t,pn,dpn,pk1,pk2
-    integer        :: k
-    pn  = 1d0
-    pk1 = 0d0
-    do k=1,n
-       pk2 = pk1
-       pk1 = pn
-       pn  = ((2*k-1)*t*pk1-(k-1)*pk2)/k
-    enddo
-    dpn = n*(t*pn-pk1)/(t*t-1d0)
-  end subroutine legendre
-end subroutine gauss_legendre
+  return
+end subroutine gauleg2
 
 !!! **** Helper functions and subroutines
 
@@ -2259,7 +2478,7 @@ function arg_is_number(i)
   ! a colon-separaged list of several numbers.  This is not
   ! a perfect check, but good enough for this application.
   implicit none
-  integer i
+  integer i,ic
   logical arg_is_number,string_starts_like_number
   character*100 :: value
   call getarg(i,value)
@@ -2281,7 +2500,7 @@ function arg_is_n_numbers(i,n)
   ! list of N numbers.  N may be 1, then there should be
   ! no colons.
   implicit none
-  integer i,n
+  integer i,ic,n
   logical arg_is_n_numbers,string_is_n_numbers
   character*100 :: value
   call getarg(i,value)
@@ -2308,6 +2527,7 @@ end function count_colons
 function string_is_number(s)
   ! Check if string S is a number
   implicit none
+  integer i,ic
   logical string_is_number,string_starts_like_number
   character*(*) :: s
   string_is_number = (string_starts_like_number(s) .and. (verify(trim(s),'-+1234567890eE.').eq.0))
@@ -2317,7 +2537,7 @@ function string_is_n_numbers(s,n)
   ! Check if string S is a colon separated list of N numbers.
   ! N may be 1.
   implicit none
-  integer n,count_colons
+  integer i,ic,n,count_colons
   logical string_is_n_numbers,string_starts_like_number
   character*(*) :: s
   string_is_n_numbers = (string_starts_like_number(s) &
@@ -2336,10 +2556,10 @@ function string_starts_like_number(s)
   ! used as argments for special cases in the command line.
 
   implicit none
-  integer ic
+  integer i,ic
   logical string_starts_like_number
   character*3 :: s3
-  character*(*) :: s
+  character*100 :: s
   s3 = s
   string_starts_like_number = .false.
   ic = 1
@@ -2370,6 +2590,7 @@ subroutine uread(string,var)
   integer iu
   real (kind=dp) :: var
   character*(*)  :: string
+  character*1000 :: tmp
   character*30   :: num,unit
   iu = scan(string,"*/")
   if (iu .eq. 0) then
@@ -2540,8 +2761,8 @@ subroutine checkout_sdfile (file,amin,amax,na)
   if (line(1:1).eq.'#' .or. line(1:1).eq.'!' .or. line(1:1).eq.'*') goto 1
   ! OK, here we have the first real line
   read(line,*) na
-  amin =  1e99
-  amax = -1e99
+  amin =  1d99
+  amax = -1d99
   do i=1,na
      read(99,*) a
      amin = min(a,amin)
@@ -2991,6 +3212,152 @@ subroutine write_ascii_file(p,amin,amax,apow,amean,asig,na,lmin,lmax,fmax,a0,str
   endif   ! end if (not scatter)
 end subroutine write_ascii_file
 
+#ifdef USE_FITSIO
+subroutine write_fits_file(p,amin,amax,apow,amean,asig,na, &
+     fmax,pcore,pmantle, &
+     nm,mfrac,rho,fitsfile)
+  ! ----------------------------------------------------------------------
+  ! Routine to write a FITS file with all the information about
+  ! the opacities and scattering properties.
+  ! FIXME: Something goes wrong with the keywords
+  ! ----------------------------------------------------------------------
+  use Defs
+  use IOunits
+  implicit none
+  real (kind=dp) :: amin,amax,apow,amean,asig,fmax,pcore,pmantle
+  real (kind=dp) :: mfrac(nm),rho(nm)
+  logical blend
+  character*6 word
+  character*500 fitsfile
+  type(particle) p
+  integer nm,na,i,j,nm2
+  real (kind=dp),allocatable :: array(:,:,:)
+  real (kind=dp) :: ameans(3)
+
+  integer status,unit,blocksize,bitpix,naxis,naxes(3)
+  integer group,fpixel,nelements
+  logical simple,extend
+  real a0,a1,a2,a3
+
+  call remove_file_if_exists(fitsfile)
+  write(stde,'("Writing full scattering data to file: ",A)') trim(fitsfile)
+
+  status = 0
+  ! Get an unused Logical Unit Number to use to create the FITS file
+  call ftgiou(unit,status)
+  ! Create the new empty FITS file
+  blocksize = 1
+  call ftinit(unit,fitsfile,blocksize,status)
+
+  simple = .true.
+  extend = .true.
+  group  = 1
+  fpixel = 1
+
+  bitpix    = -64
+  naxis     = 2
+  naxes(1)  = nlam
+  naxes(2)  = 4
+  nelements = naxes(1)*naxes(2)
+  allocate(array(nlam,4,1))
+
+  ! Write the required header keywords.
+  call ftphpr(unit,simple,bitpix,naxis,naxes,0,1,extend,status)
+
+  ! Write optional keywords to the header
+
+  call ftpkye(unit,'r_min',real(amin),8,'[micron]',status)
+  call ftpkye(unit,'r_max',real(amax),8,'[micron]',status)
+  call ftpkye(unit,'r_pow',real(apow),8,'',status)
+  call ftpkye(unit,'f_max',real(fmax),8,'',status)
+
+  call sdmeans(amin,amax,apow,amean,asig,ameans)
+  a1 = ameans(1)
+  call ftpkye(unit,'a1',real(a1),8,'[micron]',status)
+  !  call ftpkye(unit,'density',real(rho_av),8,'[g/cm^3]',status)
+
+  call ftpkye(unit,'porosity',real(pcore),8,'[g/cm^3]',status)
+  call ftpkye(unit,'p_mantle',real(pmantle),8,'[g/cm^3]',status)
+
+  do i=1,nm
+     write(word,'("file",i0.2)') i
+     call ftpkys(unit,word,trim(mat_lnk(i)),'',status)
+  enddo
+  do i=1,nm
+     write(word,'("frac",i0.2)') i
+     call ftpkye(unit,word,real(mfrac(i)),8,'[mass fraction]',status)
+  enddo
+  do i=1,nm
+     write(word,'("rho",i0.2)') i
+     call ftpkye(unit,word,real(rho(i)),8,'[g/cm^3]',status)
+  enddo
+
+  call ftpkyj(unit,'n_radii',na,' ',status)
+  call ftpkyj(unit,'n_mat',nm,' ',status)
+
+  !  Write the array to the FITS file.
+
+  ! ----------------------------------------------------------------------
+  ! HDU 0: opacities
+  ! ----------------------------------------------------------------------
+
+  do i=1,nlam
+     array(i,1,1)=lam(i)
+     array(i,2,1)=p%Kext(i)
+     array(i,3,1)=p%Kabs(i)
+     array(i,4,1)=p%Ksca(i)
+  enddo
+
+  call ftpprd(unit,group,fpixel,nelements,array(1:nlam,1:4,1),status)
+
+  deallocate(array)
+
+  ! ----------------------------------------------------------------------
+  ! HDU 1: scattering matrix
+  ! ----------------------------------------------------------------------
+  bitpix    = -64
+  naxis     = 3
+  naxes(1)  = nlam
+  naxes(2)  = 6
+  naxes(3)  = nang
+  nelements = naxes(1)*naxes(2)*naxes(3)
+
+  allocate(array(nlam,6,nang))
+
+  ! create new hdu
+  call ftcrhd(unit, status)
+
+  !  Write the required header keywords.
+  call ftphpr(unit,simple,bitpix,naxis,naxes,0,1,extend,status)
+
+  do i=1,nlam
+     do j=1,nang
+        array(i,1,j) = p%F(i)%F11(j)
+        array(i,2,j) = p%F(i)%F12(j)
+        array(i,3,j) = p%F(i)%F22(j)
+        array(i,4,j) = p%F(i)%F33(j)
+        array(i,5,j) = p%F(i)%F34(j)
+        array(i,6,j) = p%F(i)%F44(j)
+     enddo
+  enddo
+
+  !  Write the array to the FITS file.
+  call ftpprd(unit,group,fpixel,nelements,array,status)
+
+  deallocate(array)
+
+  !  Close the file and free the unit number.
+  call ftclos(unit, status)
+  call ftfiou(unit, status)
+
+  !  Check for any error, and if so print out error messages
+  if (status.gt.0) then
+     print*,'error in export to fits file',status
+  endif
+  return
+end subroutine write_fits_file
+#endif
+
 subroutine sdmeans(a1,a2,p,mn,sig,ameans)
   ! Compute the moments of the size disribution
   ! The results are returned in AMEANS, an array of three: <a>, <a^2>**(1/2), <a^3>**(1/3)
@@ -2999,15 +3366,15 @@ subroutine sdmeans(a1,a2,p,mn,sig,ameans)
   ! p       powerlaw for grain size distribution f(a) ~ a^(-p)
   ! mn      mean size for (log-)normal size distribution f(a) ~ (1/a) exp( ((log a/a0)/sig)**2 )
   ! sig     sigma for (log-)normal size distribution
-  ! If both mn and sig are nonzero, we use the log-normal size distribution
-  ! for sig>0, and the normal one for sig<0.  If not, we use the powerlaw.
+  ! If both mn and sig are nonzero and the product is positive, we use
+  ! the log-normal size distribution.  If not, we use the powerlaw.
   implicit none
   integer, parameter     :: dp = selected_real_kind(P=15)
   integer, parameter     :: ns = 1000
   real (kind=dp) :: a1,a2,p,mn,sig,ameans(3)
   real (kind=dp) :: r,nr,tot(3),totn
   real (kind=dp) :: aminlog,amaxlog,expo,pow
-  integer :: is
+  integer :: n,is
 
   aminlog = log10(a1)
   amaxlog = log10(a2)
@@ -3020,10 +3387,10 @@ subroutine sdmeans(a1,a2,p,mn,sig,ameans)
         r=10d0**(aminlog + (amaxlog-aminlog)*real(is-1)/real(ns-1))
         if (abs(mn*sig) .gt. 0.d0) then
            ! normal or log-normal size distribution
-           if (sig.lt.0d0) then  ! normal
+           if (sig.gt.0d0) then  ! normal
               expo = 0.5*((r-mn)/sig)**2
            else                  ! log-normal
-              expo = 0.5*(alog(r/mn)/sig)**2
+              expo = 0.5*(log(r/mn)/sig)**2
            endif
            if (expo > 99d0) then
               nr = 0.d0
