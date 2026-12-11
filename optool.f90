@@ -2159,7 +2159,7 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
   write(planck_unit,'(a)') '# Columns: radius_cm temperature_K Cabs_cm2/B(T)'
   do i=1,nt
      do is=1,ns
-        write(planck_unit,'(1p,5e16.8)') (1e-4)*r(is), log10(T(i)), (1e-8)*planck_ce(is,i) !CHANGE BACK TO CA
+        write(planck_unit,'(1p,5e16.8)') (1e-4)*r(is), log10(T(i)), (1e-8)*planck_ca(is,i) !CHANGE BACK TO CA
      enddo
      write(planck_unit,*)
   enddo
@@ -2187,7 +2187,7 @@ subroutine ComputePart(p,isplit,amin,amax,apow,amean,asig,na,fmax,mmf_a0,mmf_str
   write(planck_unit,'(a)') '# Columns: radius_cm wavelength_um Cext_cm2 (with forward scattering term)'
   do is=1,ns
      do i=1,nlam, 1
-        write(planck_unit,'(1p,5e16.8)') (1e-4)*r(is), lam(i),(1e-8)*cext_s(is,i)*(1 - (csca_s(is,i)/cext_s(is,i))*g_s(is, i))
+        write(planck_unit,'(1p,5e16.8)') (1e-4)*r(is), lam(i),(1e-8)*(cext_s(is,i) - csca_s(is,i)*g_s(is, i))
      enddo
      write(planck_unit,*)
   enddo

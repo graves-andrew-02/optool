@@ -115,28 +115,71 @@ inputs:
 std_dusts: 
 		@echo Running standard dust model.....
 		@echo Generating Olivine Tables
-		@./optool -c ol-c-mg95 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie
+		@./optool -c ol-c-mg95 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -dhs 
 		@echo Generating Iron Tables
-		@./optool -c iron 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie
+		@./optool -c iron 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -dhs 
 		@echo Generating Trovite Tables
-		@./optool -c tro 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie
+		@./optool -c tro 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -dhs 
 		@echo Generating Refractory Organics Tables
-		@./optool -c c-org 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie
+		@./optool -c c-org 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -dhs 
 		@echo Generating Water Ice Tables
-		@./optool -c h2o 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie
+		@./optool -c h2o 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -dhs 
 		@echo Generating Volatiles Tables
-		@./optool -c ch3oh-a 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie
+		@./optool -c ch3oh-a 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -dhs 
 		@echo Generating Pyroxine Tables
-		@./optool -c pyr-mg70 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie 
+		@./optool -c pyr-mg70 1 -a $(amin) $(amax) $(power) $(bins) -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -dhs  
 		@echo Tables generated, moving files into "Outputs folder"...
 		@python3 shift_outputs.py
 
+
+f_ol       ?= 0.26739107
+f_iron     ?= 0.02695217
+f_tro      ?= 0.06061575
+f_c-org    ?= 0.37605199
+f_h2o      ?= 0.12677107
+f_vol      ?= 0.06413125
+f_pyr      ?= 0.07808672
+f_iron_new ?= 0.06546063435071953 #this is for at high temperatures where troilite has split into gas and metallic iron
+dhs_fact   ?= 0
+
+
 test:
 		@echo Running standard dusts in one go: MRN dist
-		./optool -c iron 2.53  -c pyr-mg70 1 -a 0.005 2.5 3.5 50 -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie 
+		./optool -c ol-c-mg95 $(f_ol)  -c iron $(f_iron) -c tro $(f_tro) -c c-org $(f_c-org) -c h2o $(f_h2o) -c ch3oh-a $(f_vol) -c pyr-mg70 $(f_pyr)\
+		-a 0.005 2.5 3.5 50 -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -dhs $(dhs_fact)
+		@mv general_cross_sections_ol-c-mg95.dat general_cross_sections_0.dat
+		@mv planck_cross_sections_ol-c-mg95.dat planck_cross_sections_0.dat
 
-test2:
-		./optool -c iron 0.0269  -c pyr-mg70 0.0781 -c tro 0.00606 -c ol 0.2674 -c c-org 0.376 -c h2o 0.1268 -c ch3oh-a 0.06413  -a 0.005 2.5 3.5 50 -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -mie 
+		./optool -c ol-c-mg95 $(f_ol)  -c iron $(f_iron) -c tro $(f_tro) -c c-org $(f_c-org) -c ch3oh-a $(f_vol) -c pyr-mg70 $(f_pyr)\
+		-p 0.11919618 -a 0.005 2.5 3.5 50 -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -dhs $(dhs_fact)
+		@mv general_cross_sections_ol-c-mg95.dat general_cross_sections_1.dat
+		@mv planck_cross_sections_ol-c-mg95.dat planck_cross_sections_1.dat
+
+		./optool -c ol-c-mg95 $(f_ol)  -c iron $(f_iron) -c tro $(f_tro) -c c-org $(f_c-org) -c pyr-mg70 $(f_pyr)\
+		-p 0.3317165 -a 0.005 2.5 3.5 50 -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -dhs $(dhs_fact)
+		@mv general_cross_sections_ol-c-mg95.dat general_cross_sections_2.dat
+		@mv planck_cross_sections_ol-c-mg95.dat planck_cross_sections_2.dat
+
+		./optool -c ol-c-mg95 $(f_ol)  -c iron $(f_iron) -c tro $(f_tro) -c pyr-mg70 $(f_pyr)\
+		-p 0.79102061 -a 0.005 2.5 3.5 50 -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -dhs $(dhs_fact)
+		@mv general_cross_sections_ol-c-mg95.dat general_cross_sections_3.dat
+		@mv planck_cross_sections_ol-c-mg95.dat planck_cross_sections_3.dat
+
+		./optool -c ol-c-mg95 $(f_ol)  -c iron $(f_iron_new) -c pyr-mg70 $(f_pyr)\
+		-p 0.80792168 -a 0.005 2.5 3.5 50 -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -dhs $(dhs_fact)
+		@mv general_cross_sections_ol-c-mg95.dat general_cross_sections_4.dat
+		@mv planck_cross_sections_ol-c-mg95.dat planck_cross_sections_4.dat
+
+		./optool -c ol-c-mg95 $(f_ol) -c pyr-mg70 $(f_pyr)\
+		-p 0.8218579 -a 0.005 2.5 3.5 50 -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -dhs $(dhs_fact)
+		@mv general_cross_sections_ol-c-mg95.dat general_cross_sections_5.dat
+		@mv planck_cross_sections_ol-c-mg95.dat planck_cross_sections_5.dat
+
+		./optool -c pyr-mg70 $(f_pyr)\
+		-p 0.86535787 -a 0.005 2.5 3.5 50 -l optool_lam.dat -temp $(tmin) $(tmax) $(tbins) -dhs $(dhs_fact)
+		@mv general_cross_sections_pyr-mg70.dat general_cross_sections_6.dat
+		@mv planck_cross_sections_pyr-mg70.dat planck_cross_sections_6.dat
+
 install:	$(PROGRAM)
 		cp optool$(EXE_EXT) optool2tex optool-complete $(bindir)
 
@@ -147,6 +190,7 @@ it:;		make clean
 		make clean1
 it2:;		make clean
 		make full
+		*
 		make clean1
 cleanoutput:;   rm -rf dustkap*.dat dustkap*.fits dustkap*.inp optool_mix.lnk optool_sd.dat optool_lam.dat optool_tmp_output_dir_*
 cleanlatex:;	rm -rf *.tex *.aux *.log *.dvi *.blg *.bbl auto optool.pdf
